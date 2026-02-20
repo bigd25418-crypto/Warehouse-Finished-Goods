@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inventory & Expiry Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Kanit', sans-serif; background-color: #f8fafc; }
+        .card { background: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); }
+        .status-pill { padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header & Upload -->
+        <div class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
+            <div>
+                <h1 class="text-3xl font-bold text-gray-800">Inventory Analysis</h1>
+                <p class="text-gray-500">แดชบอร์ดวิเคราะห์กลุ่มสินค้า สถานที่ และอายุสินค้า (เกณฑ์ใหม่)</p>
+            </div>
+            <div class="flex items-center gap-4">
+                <label class="cursor-pointer bg-white border-2 border-dashed border-indigo-400 px-6 py-3 rounded-xl hover:bg-indigo-50 transition-all">
+                    <span class="text-indigo-600 font-semibold">+ อัปโหลดไฟล์ CSV</span>
+                    <input type="file" id="fileInput" accept=".csv" class="hidden">
+                </label>
+            </div>
+        </div>
+
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+            <div class="card p-6 border-l-4 border-indigo-500">
+                <p class="text-sm text-gray-500 mb-1">จำนวนรายการทั้งหมด</p>
+                <h3 id="totalItems" class="text-2xl font-bold text-gray-800">-</h3>
+            </div>
+            <div class="card p-6 border-l-4 border-emerald-500">
+                <p class="text-sm text-gray-500 mb-1">จำนวนสต็อกรวม</p>
+                <h3 id="totalStock" class="text-2xl font-bold text-gray-800">-</h3>
+            </div>
+            <div class="card p-6 border-l-4 border-amber-500">
+                <p class="text-sm text-gray-500 mb-1">กลุ่มสินค้า</p>
+                <h3 id="totalGroups" class="text-2xl font-bold text-gray-800">-</h3>
+            </div>
+            <div class="card p-6 border-l-4 border-rose-500">
+                <p class="text-sm text-gray-500 mb-1">ใกล้หมดอายุ (< 80%)</p>
+                <h3 id="expiringCount" class="text-2xl font-bold text-gray-800">-</h3>
+            </div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+            <div class="card p-6">
+                <h4 class="text-lg font-semibold mb-4 text-gray-700">สัดส่วนตามกลุ่มสินค้า (Top Categories)</h4>
+                <div class="relative h-64">
+                    <canvas id="categoryChart"></canvas>
+                </div>
+            </div>
+            <div class="card p-6">
+                <h4 class="text-lg font-semibold mb-4 text-gray-700">จำนวนสต็อกตามสถานที่ (Locations)</h4>
+                <div class="relative h-64">
+                    <canvas id="locationChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Table / List -->
+        <div class="card overflow-hidden">
+            <div class="p-6 border-b flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                    <h4 class="text-lg font-semibold text-gray-700">รายละเอียดสินค้าและอายุการใช้งาน (%)</h4>
+                    <p class="text-xs text-gray-400 mt-1">* สูตร: (วันหมดอายุ - วันนี้) / (วันหมดอายุ - วันผลิต)</p>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                    <span class="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-1 rounded">เขียว: >90% (ใหม่)</span>
+                    <span class="text-[10px] bg-amber-100 text-amber-700 px-2 py-1 rounded">ส้ม: 80-89% (เร่งระบาย)</span>
+                    <span class="text-[10px] bg-rose-100 text-rose-700 px-2 py-1 rounded">แดง: <80% (ใกล้หมดอายุ)</span>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-gray-50 text-gray-600 text-sm">
+                        <tr>
+                            <th class="p-4 font-semibold">สินค้า</th>
+                            <th class="p-4 font-semibold">กลุ่ม</th>
+                            <th class="p-4 font-semibold">สถานที่</th>
+                            <th class="p-4 font-semibold text-center">จำนวน</th>
+                            <th class="p-4 font-semibold">อายุคงเหลือ (%)</th>
+                            <th class="p-4 font-semibold">สถานะ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="inventoryTableBody" class="text-sm text-gray-700 divide-y">
+                        <!-- Data will be inserted here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let categoryChartInstance = null;
+        let locationChartInstance = null;
+
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                Papa.parse(file, {
+                    header: true,
+                    skipEmptyLines: true,
+                    complete: function(results) {
+                        processData(results.data);
+                    }
+                });
+            }
+        });
+
+        function parseThaiDate(dateStr) {
+            if (!dateStr) return null;
+            const parts = dateStr.trim().split('/');
+            if (parts.length === 3) {
+                // assume DD/MM/YYYY
+                return new Date(parts[2], parts[1] - 1, parts[0]);
+            }
+            const dateObj = new Date(dateStr);
+            return isNaN(dateObj) ? null : dateObj;
+        }
+
+        function calculateShelfLife(mfg, exp) {
+            const mfgDate = parseThaiDate(mfg);
+            const expDate = parseThaiDate(exp);
+            const today = new Date();
+            today.setHours(0,0,0,0);
+
+            if (!mfgDate || !expDate) return null;
+
+            const totalLife = expDate.getTime() - mfgDate.getTime();
+            const remainingLife = expDate.getTime() - today.getTime();
+
+            if (totalLife <= 0) return 0;
+            let percent = (remainingLife / totalLife) * 100;
+            return parseFloat(Math.max(0, Math.min(100, percent)).toFixed(1));
+        }
+
+        function getStatusInfo(percent) {
+            if (percent === null) return { color: 'gray', text: 'N/A' };
+            if (percent >= 90) return { color: 'emerald', text: 'สินค้าใหม่/ปลอดภัย' };
+            if (percent >= 80) return { color: 'amber', text: 'ควรเริ่มเร่งระบาย' };
+            return { color: 'rose', text: 'ใกล้หมดอายุ' };
+        }
+
+        function processData(data) {
+            const cleanData = data.map(item => {
+                const newItem = {};
+                for (let key in item) {
+                    newItem[key.trim()] = item[key];
+                }
+                return newItem;
+            });
+
+            const totalItems = cleanData.length;
+            const totalStock = cleanData.reduce((sum, item) => sum + (parseInt(item['จำนวน']) || 0), 0);
+            
+            const categories = {};
+            const locations = {};
+            let expiringSoon = 0;
+
+            const tableBody = document.getElementById('inventoryTableBody');
+            tableBody.innerHTML = '';
+
+            cleanData.forEach(item => {
+                const cat = item['กลุ่มสินค้า'] || 'ทั่วไป';
+                categories[cat] = (categories[cat] || 0) + (parseInt(item['จำนวน']) || 0);
+
+                const loc = item['สถานที่'] || 'ไม่ระบุ';
+                locations[loc] = (locations[loc] || 0) + (parseInt(item['จำนวน']) || 0);
+
+                const percent = calculateShelfLife(item['วันผลิต'], item['วันหมดอายุ']);
+                const status = getStatusInfo(percent);
+                
+                if (percent !== null && percent < 80) expiringSoon++;
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-gray-50 transition-colors";
+
+                tr.innerHTML = `
+                    <td class="p-4 font-medium text-gray-900">
+                        ${item['ชื่อสินค้า'] || '-'}
+                        <div class="text-[10px] text-gray-400">LOT: ${item['Lot'] || 'N/A'}</div>
+                    </td>
+                    <td class="p-4">${cat}</td>
+                    <td class="p-4">${loc}</td>
+                    <td class="p-4 text-center font-semibold">${(parseInt(item['จำนวน']) || 0).toLocaleString()} ${item['หน่วย'] || ''}</td>
+                    <td class="p-4">
+                        <div class="flex items-center gap-2">
+                            <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                                <div class="bg-${status.color}-500 h-1.5 rounded-full" style="width: ${percent || 0}%"></div>
+                            </div>
+                            <span class="text-[11px] font-bold text-${status.color}-600">${percent !== null ? percent + '%' : '-'}</span>
+                        </div>
+                    </td>
+                    <td class="p-4">
+                        <span class="status-pill bg-${status.color}-100 text-${status.color}-700">
+                            ${status.text}
+                        </span>
+                    </td>
+                `;
+                tableBody.appendChild(tr);
+            });
+
+            document.getElementById('totalItems').innerText = totalItems.toLocaleString();
+            document.getElementById('totalStock').innerText = totalStock.toLocaleString();
+            document.getElementById('totalGroups').innerText = Object.keys(categories).length;
+            document.getElementById('expiringCount').innerText = expiringSoon.toLocaleString();
+
+            updateCharts(categories, locations);
+        }
+
+        function updateCharts(categories, locations) {
+            if (categoryChartInstance) categoryChartInstance.destroy();
+            const catCtx = document.getElementById('categoryChart').getContext('2d');
+            const catEntries = Object.entries(categories).sort((a,b) => b[1] - a[1]).slice(0, 5);
+            
+            categoryChartInstance = new Chart(catCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: catEntries.map(e => e[0]),
+                    datasets: [{
+                        data: catEntries.map(e => e[1]),
+                        backgroundColor: ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '70%',
+                    plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, font: { family: 'Kanit' } } } }
+                }
+            });
+
+            if (locationChartInstance) locationChartInstance.destroy();
+            const locCtx = document.getElementById('locationChart').getContext('2d');
+            const locEntries = Object.entries(locations).sort((a,b) => b[1] - a[1]);
+
+            locationChartInstance = new Chart(locCtx, {
+                type: 'bar',
+                data: {
+                    labels: locEntries.map(e => e[0]),
+                    datasets: [{
+                        label: 'จำนวนสินค้า',
+                        data: locEntries.map(e => e[1]),
+                        backgroundColor: '#6366f1',
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: { 
+                        y: { beginAtZero: true, grid: { display: false } },
+                        x: { grid: { display: false }, ticks: { font: { family: 'Kanit' } } }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
